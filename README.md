@@ -185,11 +185,26 @@ which web_fetch
 
 Other targets: `make test` (Go tests), `make lint` (`go vet`), `make clean`.
 
+### One-line install
+
+Requires `golang` on PATH (the installer fails if Go is missing).
+
+```bash
+# Root (installs to /usr/local/bin)
+curl -fsSL https://raw.githubusercontent.com/geraldthewes/readerlm-litserve/main/tools/web_fetch/install.sh | bash
+
+# Normal user with sudo
+curl -fsSL https://raw.githubusercontent.com/geraldthewes/readerlm-litserve/main/tools/web_fetch/install.sh | sudo bash
+
+# Custom location (no root required)
+PREFIX=$HOME/.local curl -fsSL https://raw.githubusercontent.com/geraldthewes/readerlm-litserve/main/tools/web_fetch/install.sh | bash
+```
+
+The installer downloads the repo source, builds `web_fetch`, and installs it to `$PREFIX/bin/web_fetch` (default `/usr/local/bin`). Use `PREFIX` to install to a writable directory without `sudo`.
+
 Service discovery priority: `--url` flag → `READERLM_URL` env → Consul KV (`services/readerlm-litserve/url`) → the passing `readerlm-litserve` task address from the Consul catalog → `http://fabio.service.consul:9999/readerlm`.
 
 The catalog address is used directly, skipping Fabio. Fabio's path cleaner collapses `https://` in the request path to `https:/`, and the service then rejects the URL.
-
-Install with `make install` from `tools/web_fetch/`.
 
 ## Nomad Cluster Deployment
 
