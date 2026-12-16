@@ -58,3 +58,87 @@ func TestDiscoverReaderLMURL_Fallback(t *testing.T) {
 		t.Errorf("expected fallback URL %q, got %q", defaultReaderLMURL, got)
 	}
 }
+
+func TestDiscoverReaderLMURL_KVBeforeCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/kv/services/readerlm-litserve/url":
+			_, _ = w.Write([]byte("http://kv-readerlm:8000"))
+		case "/v1/health/service/readerlm-litserve":
+			t.Errorf("catalog must not be queried when KV has a URL")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	t.Setenv("READERLM_URL", "")
+
+	got := discoverReaderLMURL("", time.Second)
+	if got != "http://kv-readerlm:8000" {
+		t.Errorf("expected KV URL, got %q", got)
+	}
+}
+
+func TestDiscoverReaderLMURL_ConsulCatalog(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/kv/services/readerlm-litserve/url":
+			w.WriteHeader(http.StatusNotFound)
+		case "/v1/health/service/readerlm-litserve":
+			if r.URL.Query().Get("passing") != "true" {
+				t.Errorf("expected passing=true, got %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`[
+				{"Node":{"Address":"10.0.0.9"},"Service":{"Address":"","Port":0}},
+				{"Node":{"Address":"10.0.0.8"},"Service":{"Address":"10.1.2.3","Port":30545}}
+			]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	os.Unsetenv("READERLM_URL")
+
+	got := discoverReaderLMURL("", time.Second)
+	if got != "http://10.1.2.3:30545" {
+		t.Errorf("expected catalog task URL, got %q", got)
+	}
+}
+
+func TestDiscoverReaderLMURL_CatalogUsesNodeAddress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health/service/readerlm-litserve" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"Node":{"Address":"2001:db8::1"},"Service":{"Address":"","Port":30545}}]`))
+	}))
+	defer srv.Close()
+
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	os.Unsetenv("READERLM_URL")
+
+	got := discoverReaderLMURL("", time.Second)
+	if got != "http://[2001:db8::1]:30545" {
+		t.Errorf("expected node address URL, got %q", got)
+	}
+}
+
+func TestDiscoverReaderLMURL_EmptyCatalogFallsBack(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	os.Unsetenv("READERLM_URL")
+
+	got := discoverReaderLMURL("", time.Second)
+	if got != defaultReaderLMURL {
+		t.Errorf("expected fallback URL %q, got %q", defaultReaderLMURL, got)
+	}
+}

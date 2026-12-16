@@ -93,7 +93,11 @@ Flags:
 
 Environment:
   READERLM_URL         Override readerlm service URL
-  CONSUL_HTTP_ADDR     Consul address for service discovery (default: http://127.0.0.1:8500)
+  CONSUL_HTTP_ADDR     Consul address (default: http://127.0.0.1:8500)
+
+Discovery when --url and READERLM_URL are unset:
+  Consul KV services/readerlm-litserve/url, then the readerlm-litserve
+  task address from Consul, then http://fabio.service.consul:9999/readerlm.
 
 Examples:
   web_fetch https://example.com
