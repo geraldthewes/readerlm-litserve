@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "path": "AGENTS.md",
+      "scope": [
+        "**"
+      ],
+      "references": [],
+      "sha256": "8e88f437ef9417790fb6ad30c3e193dd9237d11988f34e3ec28be487dfc6a2be",
+      "rules": {
+        "rl.deploy-flow": "3700e07e735066657c837be15e073a36541870826cc5a951d996673773f224f2",
+        "rl.lint": "d44ee6430bddaaa5fde6a2d019422c7ab65aac62395594d28d34fcd70d399f3d",
+        "rl.security-scan": "22302fbe51d9f2ba8f16fa61aaf349f247b2b1829fce28349cd4f4361ea30843",
+        "rl.test-commands": "453962d3fdd78458c763f80868d7341aa76d0825cea9f0a1674478be41408a04",
+        "rl.test-layout": "7d9c1e9aa80e9258b60ca243ae82a23625cff5126c899bcafcb6feb16b239f5a",
+        "rl.typecheck": "7e363da7b8be538beb8ee87367482381bd5396666fbb4304ff7d8492be21b665"
+      }
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+version: 1
+name: readerlm-litserve
+policy_documents: []
+overrides: []
+checks:
+  - id: lint
+    argv: [ruff, check, .]
+    scope: ["**/*.py", ".gitignore"]
+    phase: before_review
+    required: true
+    timeout: 300
+    covers: ["**/*.py"]
+    coverage_inputs:
+      .gitignore: 77aa524838ea498eeaffc106567ec97e17c04af10b68714be67ed359c917db2a
+  - id: typecheck
+    argv: [mypy, server.py, html_extractor.py, url_fetcher.py, "--ignore-missing-imports"]
+    scope: [server.py, html_extractor.py, url_fetcher.py]
+    phase: before_review
+    required: true
+    timeout: 300
+    covers: [server.py, html_extractor.py, url_fetcher.py]
+    excludes: [client.py, "tests/**", "tools/**", "elisp/**"]
+    coverage_inputs: {}
+  - id: security-scan
+    argv: [bandit, -r, ., -x, ./tests]
+    scope: ["**/*.py"]
+    scope_excludes: ["tests/**"]
+    phase: before_review
+    required: true
+    timeout: 300
+    covers: [client.py, html_extractor.py, server.py, url_fetcher.py]
+    excludes: ["tests/**"]
+    coverage_inputs: {}
+  - id: unit-tests
+    argv: [python, -m, pytest, tests/test_html_extractor.py, tests/test_url_fetcher.py, -v]
+    scope: [html_extractor.py, url_fetcher.py, tests/test_html_extractor.py, tests/test_url_fetcher.py]
+    phase: after_review
+    required: true
+    timeout: 600
+    covers: [tests/test_html_extractor.py, tests/test_url_fetcher.py]
+    excludes: [tests/integration_test.py, tests/test_api_integration.py, tests/__init__.py]
+    coverage_inputs: {}
+  - id: integration-tests
+    argv: [python, tests/integration_test.py]
+    scope: [server.py, html_extractor.py, url_fetcher.py, client.py, tests/integration_test.py]
+    phase: after_review
+    required: false
+    timeout: 600
+    covers: [tests/integration_test.py]
+    excludes: [tests/test_api_integration.py, tests/test_html_extractor.py, tests/test_url_fetcher.py]
+    coverage_inputs: {}
+  - id: elisp-tests
+    argv: [make, test-elisp]
+    scope: ["elisp/**", Makefile]
+    phase: after_review
+    required: false
+    timeout: 300
+    covers: [elisp/simple-test.el, elisp/test-web-fetch.el]
+    excludes: [elisp/web_fetch.el, elisp/web_fetch-pkg.el]
+    coverage_inputs:
+      Makefile: 2e6af7d4390866934463e3aefeb2c72feac10641c2fa300ca335b7bb5e8c7875
+  - id: web-fetch-test
+    argv: [go, test, "./...", -v, "-count=1"]
+    cwd: tools/web_fetch
+    scope: ["tools/web_fetch/*.go", tools/web_fetch/go.mod]
+    phase: after_review
+    required: false
+    timeout: 300
+    covers: ["tools/web_fetch/*_test.go"]
+    coverage_inputs:
+      tools/web_fetch/go.mod: 030f57b4e1dc1ccf543e7fa0bd63d62a28393eb3b346613cfa8f520d5312aa2d
+  - id: web-fetch-vet
+    argv: [go, vet, "./..."]
+    cwd: tools/web_fetch
+    scope: ["tools/web_fetch/*.go", tools/web_fetch/go.mod]
+    phase: before_review
+    required: false
+    timeout: 300
+    covers: ["tools/web_fetch/*.go"]
+    coverage_inputs:
+      tools/web_fetch/go.mod: 030f57b4e1dc1ccf543e7fa0bd63d62a28393eb3b346613cfa8f520d5312aa2d
