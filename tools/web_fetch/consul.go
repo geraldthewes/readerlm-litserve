@@ -110,19 +110,19 @@ func consulGet(path string, timeout time.Duration) ([]byte, int, error) {
 	client := &http.Client{Timeout: timeout}
 	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("building consul request: %w", err)
+		return nil, 0, fmt.Errorf("building consul request: %v", err)
 	}
 	req.Header.Set("User-Agent", "web_fetch-cli/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, fmt.Errorf("calling consul: %w", err)
+		return nil, 0, fmt.Errorf("calling consul: %v", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("reading consul response: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("reading consul response: %v", err)
 	}
 	return body, resp.StatusCode, nil
 }
