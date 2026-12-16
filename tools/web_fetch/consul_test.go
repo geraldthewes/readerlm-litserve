@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -45,8 +46,17 @@ func TestDiscoverReaderLMURL_ConsulKV(t *testing.T) {
 }
 
 func TestDiscoverReaderLMURL_Fallback(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+
 	t.Setenv("READERLM_URL", "")
-	t.Setenv("CONSUL_HTTP_ADDR", "http://127.0.0.1:19999") // nothing listening
+	t.Setenv("CONSUL_HTTP_ADDR", "http://"+addr)
 
 	got := discoverReaderLMURL("", 100*time.Millisecond)
 	if got != defaultReaderLMURL {
