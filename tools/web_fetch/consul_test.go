@@ -199,3 +199,22 @@ func TestDiscoverReaderLMURL_CatalogPortZeroFallsBack(t *testing.T) {
 		t.Errorf("expected fallback URL %q, got %q", defaultReaderLMURL, got)
 	}
 }
+
+func TestDiscoverReaderLMURL_CatalogHTTP500FallsBack(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health/service/readerlm-litserve" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	t.Setenv("READERLM_URL", "")
+
+	got := discoverReaderLMURL("", time.Second)
+	if got != defaultReaderLMURL {
+		t.Errorf("expected fallback URL %q, got %q", defaultReaderLMURL, got)
+	}
+}
