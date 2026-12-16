@@ -12,7 +12,7 @@ func TestDiscoverReaderLMURL_FlagOverride(t *testing.T) {
 
 	got := discoverReaderLMURL("http://flag-url:8000", time.Second)
 	if got != "http://flag-url:8000" {
-		t.Errorf("expected flag URL, got %q", got)
+		t.Errorf("expected flag URL %q, got %q", "http://flag-url:8000", got)
 	}
 }
 
@@ -21,7 +21,7 @@ func TestDiscoverReaderLMURL_EnvOverride(t *testing.T) {
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://env-url:8000" {
-		t.Errorf("expected env URL, got %q", got)
+		t.Errorf("expected env URL %q, got %q", "http://env-url:8000", got)
 	}
 }
 
@@ -40,7 +40,7 @@ func TestDiscoverReaderLMURL_ConsulKV(t *testing.T) {
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://consul-readerlm:8000" {
-		t.Errorf("expected Consul URL, got %q", got)
+		t.Errorf("expected Consul URL %q, got %q", "http://consul-readerlm:8000", got)
 	}
 }
 
@@ -72,7 +72,7 @@ func TestDiscoverReaderLMURL_KVBeforeCatalog(t *testing.T) {
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://kv-readerlm:8000" {
-		t.Errorf("expected KV URL, got %q", got)
+		t.Errorf("expected KV URL %q, got %q", "http://kv-readerlm:8000", got)
 	}
 }
 
@@ -83,7 +83,7 @@ func TestDiscoverReaderLMURL_ConsulCatalog(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		case "/v1/health/service/readerlm-litserve":
 			if r.URL.Query().Get("passing") != "true" {
-				t.Errorf("expected passing=true, got %q", r.URL.RawQuery)
+				t.Errorf("expected %q, got %q", "passing=true", r.URL.RawQuery)
 			}
 			_, _ = w.Write([]byte(`[
 				{"Node":{"Address":"10.0.0.9"},"Service":{"Address":"","Port":0}},
@@ -100,7 +100,7 @@ func TestDiscoverReaderLMURL_ConsulCatalog(t *testing.T) {
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://10.1.2.3:30545" {
-		t.Errorf("expected catalog task URL, got %q", got)
+		t.Errorf("expected catalog task URL %q, got %q", "http://10.1.2.3:30545", got)
 	}
 }
 
@@ -119,7 +119,7 @@ func TestDiscoverReaderLMURL_CatalogUsesNodeAddress(t *testing.T) {
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://[2001:db8::1]:30545" {
-		t.Errorf("expected node address URL, got %q", got)
+		t.Errorf("expected node address URL %q, got %q", "http://[2001:db8::1]:30545", got)
 	}
 }
 
