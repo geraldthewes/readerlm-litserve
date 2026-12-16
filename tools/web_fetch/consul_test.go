@@ -3,14 +3,12 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 )
 
 func TestDiscoverReaderLMURL_FlagOverride(t *testing.T) {
-	os.Setenv("READERLM_URL", "http://env-url:8000")
-	defer os.Unsetenv("READERLM_URL")
+	t.Setenv("READERLM_URL", "http://env-url:8000")
 
 	got := discoverReaderLMURL("http://flag-url:8000", time.Second)
 	if got != "http://flag-url:8000" {
@@ -19,8 +17,7 @@ func TestDiscoverReaderLMURL_FlagOverride(t *testing.T) {
 }
 
 func TestDiscoverReaderLMURL_EnvOverride(t *testing.T) {
-	os.Setenv("READERLM_URL", "http://env-url:8000")
-	defer os.Unsetenv("READERLM_URL")
+	t.Setenv("READERLM_URL", "http://env-url:8000")
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://env-url:8000" {
@@ -38,9 +35,8 @@ func TestDiscoverReaderLMURL_ConsulKV(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	os.Setenv("CONSUL_HTTP_ADDR", srv.URL)
-	defer os.Unsetenv("CONSUL_HTTP_ADDR")
-	os.Unsetenv("READERLM_URL")
+	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
+	t.Setenv("READERLM_URL", "")
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://consul-readerlm:8000" {
@@ -49,9 +45,8 @@ func TestDiscoverReaderLMURL_ConsulKV(t *testing.T) {
 }
 
 func TestDiscoverReaderLMURL_Fallback(t *testing.T) {
-	os.Unsetenv("READERLM_URL")
-	os.Setenv("CONSUL_HTTP_ADDR", "http://127.0.0.1:19999") // nothing listening
-	defer os.Unsetenv("CONSUL_HTTP_ADDR")
+	t.Setenv("READERLM_URL", "")
+	t.Setenv("CONSUL_HTTP_ADDR", "http://127.0.0.1:19999") // nothing listening
 
 	got := discoverReaderLMURL("", 100*time.Millisecond)
 	if got != defaultReaderLMURL {
@@ -101,7 +96,7 @@ func TestDiscoverReaderLMURL_ConsulCatalog(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
-	os.Unsetenv("READERLM_URL")
+	t.Setenv("READERLM_URL", "")
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://10.1.2.3:30545" {
@@ -120,7 +115,7 @@ func TestDiscoverReaderLMURL_CatalogUsesNodeAddress(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
-	os.Unsetenv("READERLM_URL")
+	t.Setenv("READERLM_URL", "")
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != "http://[2001:db8::1]:30545" {
@@ -135,7 +130,7 @@ func TestDiscoverReaderLMURL_EmptyCatalogFallsBack(t *testing.T) {
 	defer srv.Close()
 
 	t.Setenv("CONSUL_HTTP_ADDR", srv.URL)
-	os.Unsetenv("READERLM_URL")
+	t.Setenv("READERLM_URL", "")
 
 	got := discoverReaderLMURL("", time.Second)
 	if got != defaultReaderLMURL {
