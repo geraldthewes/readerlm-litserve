@@ -5,7 +5,7 @@
 - **Restart Service**: `make restart`
 - **View Logs**: `make logs`
 - **Check Status**: `make status`
-- **Run Tests**: `make test` (unit + integration)
+- **Run Tests**: `make test` (unit + integration + elisp)
 - **Unit Tests Only**: `make test-unit`
 - **Integration Tests**: `make test-integration` (requires running service)
 - **Lint**: `make lint` (ruff)
