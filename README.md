@@ -154,6 +154,37 @@ web_fetch -u http://localhost:8000 https://example.com
 echo "https://example.com" | web_fetch
 ```
 
+### Build from source
+
+The tool is written in Go and lives in `tools/web_fetch/`. Build and install it with:
+
+```bash
+cd tools/web_fetch
+
+# Compile the binary (produces ./web_fetch)
+make build
+
+# Install to /usr/local/bin (requires sudo)
+make install
+```
+
+Equivalent manual steps:
+
+```bash
+cd tools/web_fetch
+go build -ldflags="-s -w" -o web_fetch .
+sudo install -m 755 web_fetch /usr/local/bin/web_fetch
+```
+
+Verify:
+
+```bash
+web_fetch --version
+which web_fetch
+```
+
+Other targets: `make test` (Go tests), `make lint` (`go vet`), `make clean`.
+
 Service discovery priority: `--url` flag → `READERLM_URL` env → Consul KV (`services/readerlm-litserve/url`) → the passing `readerlm-litserve` task address from the Consul catalog → `http://fabio.service.consul:9999/readerlm`.
 
 The catalog address is used directly, skipping Fabio. Fabio's path cleaner collapses `https://` in the request path to `https:/`, and the service then rejects the URL.
