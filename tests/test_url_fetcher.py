@@ -1,19 +1,52 @@
 """Unit tests for the url_fetcher module."""
 
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
 import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import urlparse
+
+import pytest
 
 from url_fetcher import (
-    is_private_ip,
-    validate_url,
-    fetch_url,
-    resolve_hostname,
-    check_ssrf,
-    URLValidationError,
-    SSRFBlockedError,
     FetchError,
+    SSRFBlockedError,
+    URLValidationError,
+    check_ssrf,
+    fetch_url,
+    is_private_ip,
+    resolve_hostname,
+    validate_url,
 )
+
+
+def _mock_response(
+    status_code: int = 200,
+    text: str = "<html><body>Test</body></html>",
+    reason: str = "OK",
+    location: str | None = None,
+    headers: dict | None = None,
+) -> MagicMock:
+    """Build a curl_cffi-like response mock."""
+    mock_response = MagicMock()
+    mock_response.status_code = status_code
+    mock_response.text = text
+    mock_response.reason = reason
+    mock_response.headers = headers or {}
+    if location is not None:
+        mock_response.headers["location"] = location
+    return mock_response
+
+
+def _mock_session(mock_session_class: MagicMock, get_side_effect) -> AsyncMock:
+    """Attach an AsyncSession mock whose get() uses the given side effect."""
+    mock_session = AsyncMock()
+    mock_session.get.side_effect = get_side_effect
+    mock_session.__aenter__.return_value = mock_session
+    mock_session.__aexit__.return_value = None
+    mock_session_class.return_value = mock_session
+    return mock_session
 
 
 class TestIsPrivateIP:
@@ -198,37 +231,31 @@ class TestFetchUrl:
         """Test successful URL fetch."""
         with (
             patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
-            patch("httpx.AsyncClient") as mock_client_class,
+            patch("url_fetcher.AsyncSession") as mock_session_class,
         ):
-            mock_response = MagicMock()
-            mock_response.status_code = 200
-            mock_response.text = "<html><body>Test</body></html>"
-
-            mock_client = AsyncMock()
-            mock_client.get.return_value = mock_response
-            mock_client.__aenter__.return_value = mock_client
-            mock_client.__aexit__.return_value = None
-            mock_client_class.return_value = mock_client
+            mock_response = _mock_response()
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[mock_response]
+            )
 
             result = await fetch_url("https://example.com")
             assert result == "<html><body>Test</body></html>"
+            mock_session.get.assert_awaited()
+            get_kwargs = mock_session.get.await_args.kwargs
+            assert get_kwargs["allow_redirects"] is False
+            assert get_kwargs["impersonate"] == "chrome"
 
     @pytest.mark.asyncio
     async def test_http_error(self) -> None:
         """Test that HTTP errors raise FetchError."""
         with (
             patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
-            patch("httpx.AsyncClient") as mock_client_class,
+            patch("url_fetcher.AsyncSession") as mock_session_class,
         ):
-            mock_response = MagicMock()
-            mock_response.status_code = 404
-            mock_response.reason_phrase = "Not Found"
-
-            mock_client = AsyncMock()
-            mock_client.get.return_value = mock_response
-            mock_client.__aenter__.return_value = mock_client
-            mock_client.__aexit__.return_value = None
-            mock_client_class.return_value = mock_client
+            mock_response = _mock_response(
+                status_code=404, text="missing", reason="Not Found"
+            )
+            _mock_session(mock_session_class, get_side_effect=[mock_response])
 
             with pytest.raises(FetchError, match="HTTP error 404"):
                 await fetch_url("https://example.com/notfound")
@@ -236,20 +263,35 @@ class TestFetchUrl:
     @pytest.mark.asyncio
     async def test_timeout(self) -> None:
         """Test that timeouts raise FetchError."""
-        import httpx
+        from curl_cffi.requests.exceptions import Timeout
 
         with (
             patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
-            patch("httpx.AsyncClient") as mock_client_class,
+            patch("url_fetcher.AsyncSession") as mock_session_class,
         ):
-            mock_client = AsyncMock()
-            mock_client.get.side_effect = httpx.TimeoutException("Timeout")
-            mock_client.__aenter__.return_value = mock_client
-            mock_client.__aexit__.return_value = None
-            mock_client_class.return_value = mock_client
+            _mock_session(
+                mock_session_class, get_side_effect=Timeout("Timeout")
+            )
 
             with pytest.raises(FetchError, match="timed out"):
                 await fetch_url("https://slow.example.com")
+
+    @pytest.mark.asyncio
+    async def test_request_error(self) -> None:
+        """Test that connection failures raise FetchError."""
+        from curl_cffi.requests.exceptions import ConnectionError as CurlConnectionError
+
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            _mock_session(
+                mock_session_class,
+                get_side_effect=CurlConnectionError("connection refused"),
+            )
+
+            with pytest.raises(FetchError, match="Failed to fetch URL"):
+                await fetch_url("https://example.com")
 
     @pytest.mark.asyncio
     async def test_invalid_url(self) -> None:
@@ -262,3 +304,320 @@ class TestFetchUrl:
         """Test that SSRF-blocked URLs raise SSRFBlockedError."""
         with pytest.raises(SSRFBlockedError):
             await fetch_url("http://127.0.0.1/admin")
+
+    @pytest.mark.asyncio
+    async def test_session_uses_chrome_impersonation_by_default(self) -> None:
+        """Test that fetches default to Chrome TLS impersonation."""
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            _mock_session(
+                mock_session_class, get_side_effect=[_mock_response()]
+            )
+
+            await fetch_url("https://example.com")
+
+            session_kwargs = mock_session_class.call_args.kwargs
+            assert session_kwargs["impersonate"] == "chrome"
+            assert session_kwargs["allow_redirects"] is False
+            assert session_kwargs["timeout"] == 30
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.URL_FETCH_IMPERSONATE", "firefox")
+    async def test_impersonation_target_is_configurable(self) -> None:
+        """Test that the impersonation target can be overridden."""
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[_mock_response()]
+            )
+
+            await fetch_url("https://example.com")
+
+            session_kwargs = mock_session_class.call_args.kwargs
+            assert session_kwargs["impersonate"] == "firefox"
+            assert mock_session.get.await_args.kwargs["impersonate"] == "firefox"
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_public_url_is_followed(self) -> None:
+        """Test that HTTP redirects to public URLs are followed."""
+        redirect = _mock_response(
+            status_code=302,
+            text="",
+            reason="Found",
+            location="https://example.com/final",
+        )
+        final = _mock_response(text="<html>final</html>")
+
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock) as mock_ssrf,
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[redirect, final]
+            )
+
+            result = await fetch_url("https://example.com/start")
+            assert result == "<html>final</html>"
+            assert mock_session.get.await_count == 2
+            assert mock_session.get.await_args_list[1].args[0] == (
+                "https://example.com/final"
+            )
+            checked_urls = [call.args[0] for call in mock_ssrf.await_args_list]
+            assert "https://example.com/start" in checked_urls
+            assert "https://example.com/final" in checked_urls
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_private_ip_is_blocked(self) -> None:
+        """Test that redirects to private IPs cannot bypass SSRF checks."""
+        redirect = _mock_response(
+            status_code=302,
+            text="",
+            reason="Found",
+            location="http://127.0.0.1/secret",
+        )
+
+        with (
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+            patch(
+                "url_fetcher.resolve_hostname", new_callable=AsyncMock
+            ) as mock_resolve,
+        ):
+            mock_resolve.return_value = ["93.184.216.34"]
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[redirect]
+            )
+
+            with pytest.raises(SSRFBlockedError, match="private IP"):
+                await fetch_url("https://example.com/redirect")
+
+            # The redirect target must not be requested.
+            assert mock_session.get.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_link_local_metadata_is_blocked(self) -> None:
+        """Test that redirects to cloud metadata IPs are blocked."""
+        redirect = _mock_response(
+            status_code=301,
+            text="",
+            reason="Moved Permanently",
+            location="http://169.254.169.254/latest/meta-data/",
+        )
+
+        with (
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+            patch(
+                "url_fetcher.resolve_hostname", new_callable=AsyncMock
+            ) as mock_resolve,
+        ):
+            mock_resolve.return_value = ["93.184.216.34"]
+            _mock_session(mock_session_class, get_side_effect=[redirect])
+
+            with pytest.raises(SSRFBlockedError, match="private IP"):
+                await fetch_url("https://example.com/redirect")
+
+    @pytest.mark.asyncio
+    async def test_redirect_to_non_http_scheme_is_blocked(self) -> None:
+        """Test that redirects to non-HTTP schemes are rejected."""
+        redirect = _mock_response(
+            status_code=302,
+            text="",
+            reason="Found",
+            location="file:///etc/passwd",
+        )
+
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[redirect]
+            )
+
+            with pytest.raises(URLValidationError, match="Invalid URL scheme"):
+                await fetch_url("https://example.com/redirect")
+
+            assert mock_session.get.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_relative_redirect_is_resolved_and_checked(self) -> None:
+        """Test that relative Location headers are resolved before SSRF checks."""
+        redirect = _mock_response(
+            status_code=302,
+            text="",
+            reason="Found",
+            location="/next",
+        )
+        final = _mock_response(text="<html>next</html>")
+
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock) as mock_ssrf,
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            mock_session = _mock_session(
+                mock_session_class, get_side_effect=[redirect, final]
+            )
+
+            result = await fetch_url("https://example.com/start")
+            assert result == "<html>next</html>"
+            assert mock_session.get.await_args_list[1].args[0] == (
+                "https://example.com/next"
+            )
+            checked_urls = [call.args[0] for call in mock_ssrf.await_args_list]
+            assert "https://example.com/next" in checked_urls
+
+    @pytest.mark.asyncio
+    async def test_too_many_redirects(self) -> None:
+        """Test that exceeding the redirect limit raises FetchError."""
+        redirects = [
+            _mock_response(
+                status_code=302,
+                text="",
+                reason="Found",
+                location=f"https://example.com/r{i}",
+            )
+            for i in range(6)
+        ]
+
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            _mock_session(mock_session_class, get_side_effect=redirects)
+
+            with pytest.raises(FetchError, match="Too many redirects"):
+                await fetch_url("https://example.com/start")
+
+    @pytest.mark.asyncio
+    async def test_non_html_content_type_still_returns_body(self) -> None:
+        """Test that content type does not change the returned body text."""
+        with (
+            patch("url_fetcher.check_ssrf", new_callable=AsyncMock),
+            patch("url_fetcher.AsyncSession") as mock_session_class,
+        ):
+            mock_response = _mock_response(
+                text="plain text body",
+                headers={"content-type": "text/plain"},
+            )
+            _mock_session(mock_session_class, get_side_effect=[mock_response])
+
+            result = await fetch_url("https://example.com/plain")
+            assert result == "plain text body"
+
+
+class _LocalFetchHandler(BaseHTTPRequestHandler):
+    """Tiny HTTP server used to exercise the real curl_cffi client."""
+
+    def log_message(self, format: str, *args) -> None:
+        return
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/ok":
+            body = b"<html><body>curl_cffi works</body></html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/plain":
+            body = b"hello from plain text"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/ok")
+            self.end_headers()
+            return
+        if parsed.path == "/slow":
+            time.sleep(2)
+            body = b"too slow"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if parsed.path == "/missing":
+            self.send_response(404)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"missing")
+            return
+        self.send_response(404)
+        self.end_headers()
+
+
+@pytest.fixture
+def local_http_server():
+    """Start a loopback HTTP server for live curl_cffi fetch tests."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _LocalFetchHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[:2]
+    try:
+        yield f"http://{host}:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+class TestCurlCffiLiveFetch:
+    """Live tests that exercise curl_cffi against a local HTTP server."""
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.BLOCK_PRIVATE_IPS", False)
+    async def test_live_fetch_returns_html(self, local_http_server: str) -> None:
+        """Test that curl_cffi can fetch HTML from a real HTTP server."""
+        result = await fetch_url(f"{local_http_server}/ok")
+        assert "curl_cffi works" in result
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.BLOCK_PRIVATE_IPS", False)
+    async def test_live_fetch_preserves_non_html_body(
+        self, local_http_server: str
+    ) -> None:
+        """Test that a non-HTML content type still returns the response body."""
+        result = await fetch_url(f"{local_http_server}/plain")
+        assert result == "hello from plain text"
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.BLOCK_PRIVATE_IPS", False)
+    async def test_live_fetch_follows_relative_redirect(
+        self, local_http_server: str
+    ) -> None:
+        """Test that curl_cffi fetches follow relative redirects."""
+        result = await fetch_url(f"{local_http_server}/redirect")
+        assert "curl_cffi works" in result
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.BLOCK_PRIVATE_IPS", False)
+    @patch("url_fetcher.URL_FETCH_TIMEOUT", 1)
+    async def test_live_fetch_timeout(self, local_http_server: str) -> None:
+        """Test that a slow response raises the timeout FetchError."""
+        with pytest.raises(FetchError, match="timed out"):
+            await fetch_url(f"{local_http_server}/slow")
+
+    @pytest.mark.asyncio
+    @patch("url_fetcher.BLOCK_PRIVATE_IPS", False)
+    async def test_live_fetch_http_error(self, local_http_server: str) -> None:
+        """Test that a live HTTP 404 raises FetchError."""
+        with pytest.raises(FetchError, match="HTTP error 404"):
+            await fetch_url(f"{local_http_server}/missing")
+
+    @pytest.mark.asyncio
+    async def test_live_fetch_loopback_blocked_by_ssrf(
+        self, local_http_server: str
+    ) -> None:
+        """Test that loopback targets remain blocked when SSRF protection is on."""
+        with pytest.raises(SSRFBlockedError):
+            await fetch_url(f"{local_http_server}/ok")

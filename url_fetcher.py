@@ -2,21 +2,26 @@
 
 This module provides async URL fetching capabilities with security measures
 to prevent Server-Side Request Forgery (SSRF) attacks following OWASP guidelines.
+Fetches use curl_cffi with browser TLS fingerprint impersonation.
 """
 
 import ipaddress
 import logging
 import os
 import socket
-from urllib.parse import urlparse
+from http.client import responses as HTTP_REASON_PHRASES
+from urllib.parse import urljoin, urlparse
 
-import httpx
+from curl_cffi.requests import AsyncSession
+from curl_cffi.requests.exceptions import RequestException
+from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 
 logger = logging.getLogger(__name__)
 
 # Configuration from environment variables
 URL_FETCH_TIMEOUT = int(os.getenv("URL_FETCH_TIMEOUT", "30"))
 URL_FETCH_USER_AGENT = os.getenv("URL_FETCH_USER_AGENT", "ReaderLM/1.0")
+URL_FETCH_IMPERSONATE = os.getenv("URL_FETCH_IMPERSONATE", "chrome")
 BLOCK_PRIVATE_IPS = os.getenv("BLOCK_PRIVATE_IPS", "true").lower() == "true"
 ALLOWED_DOMAINS = [
     d.strip()
@@ -29,29 +34,31 @@ BLOCKED_DOMAINS = [
     if d.strip()
 ]
 
+# Match the previous httpx client: follow at most 5 redirects.
+MAX_REDIRECTS = 5
+REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
+
+FETCH_HEADERS = {
+    "User-Agent": URL_FETCH_USER_AGENT,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+}
+
 
 class URLFetchError(Exception):
     """Base exception for URL fetching errors."""
-
-    pass
 
 
 class URLValidationError(URLFetchError):
     """Raised when URL validation fails."""
 
-    pass
-
 
 class SSRFBlockedError(URLFetchError):
     """Raised when a request is blocked due to SSRF protection."""
 
-    pass
-
 
 class FetchError(URLFetchError):
     """Raised when fetching the URL fails."""
-
-    pass
 
 
 def is_private_ip(ip_str: str) -> bool:
@@ -71,6 +78,11 @@ def is_private_ip(ip_str: str) -> bool:
         logger.warning("Invalid IP address: %s", ip_str)
         return True  # Block invalid IPs
 
+    # Unwrap IPv4-mapped IPv6 first so reserved-bit checks on the mapped
+    # form do not misclassify public IPv4 addresses such as ::ffff:8.8.8.8.
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return is_private_ip(str(ip.ipv4_mapped))
+
     # Check for private/reserved addresses
     if ip.is_private:
         return True
@@ -84,16 +96,7 @@ def is_private_ip(ip_str: str) -> bool:
         return True
 
     # Block cloud metadata IP (169.254.169.254)
-    if ip_str == "169.254.169.254":
-        return True
-
-    # IPv6 specific checks
-    if isinstance(ip, ipaddress.IPv6Address):
-        # IPv4-mapped IPv6 addresses
-        if ip.ipv4_mapped is not None:
-            return is_private_ip(str(ip.ipv4_mapped))
-
-    return False
+    return ip_str == "169.254.169.254"
 
 
 def validate_url(url: str) -> str:
@@ -206,8 +209,27 @@ async def check_ssrf(url: str) -> None:
             )
 
 
+def _redirect_target(current_url: str, location: str) -> str:
+    """Resolve a redirect Location header against the current URL."""
+    return urljoin(current_url, location)
+
+
+def _response_reason(response: object) -> str:
+    """Return an HTTP reason phrase, falling back to the standard map."""
+    reason = getattr(response, "reason", None) or getattr(
+        response, "reason_phrase", None
+    )
+    if reason:
+        return str(reason)
+    status_code = getattr(response, "status_code", 0)
+    return HTTP_REASON_PHRASES.get(status_code, "")
+
+
 async def fetch_url(url: str) -> str:
     """Fetch HTML content from a URL.
+
+    Redirects are followed manually so each hop is re-validated against the
+    same SSRF and scheme checks as the original URL.
 
     Args:
         url: URL to fetch
@@ -227,41 +249,79 @@ async def fetch_url(url: str) -> str:
     # Check SSRF before making request
     await check_ssrf(url)
 
-    # Fetch the URL
+    current_url = url
+    redirects_followed = 0
+
+    # Fetch the URL with browser TLS impersonation. Redirects are disabled
+    # so this module can re-apply SSRF checks on every hop.
     try:
-        async with httpx.AsyncClient(
+        async with AsyncSession(
             timeout=URL_FETCH_TIMEOUT,
-            follow_redirects=True,
-            max_redirects=5,
-        ) as client:
-            response = await client.get(
-                url,
-                headers={
-                    "User-Agent": URL_FETCH_USER_AGENT,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.5",
-                },
-            )
-
-            # Check for HTTP errors
-            if response.status_code >= 400:
-                logger.error(
-                    "HTTP error %d fetching %s", response.status_code, url
-                )
-                raise FetchError(
-                    f"HTTP error {response.status_code}: {response.reason_phrase}"
+            impersonate=URL_FETCH_IMPERSONATE,
+            allow_redirects=False,
+            max_redirects=MAX_REDIRECTS,
+        ) as session:
+            while True:
+                response = await session.get(
+                    current_url,
+                    headers=FETCH_HEADERS,
+                    timeout=URL_FETCH_TIMEOUT,
+                    impersonate=URL_FETCH_IMPERSONATE,
+                    allow_redirects=False,
                 )
 
-            # Get content
-            content = response.text
-            logger.info(
-                "Successfully fetched %s (%d bytes)", url, len(content)
-            )
-            return content
+                if response.status_code in REDIRECT_STATUS_CODES:
+                    location = response.headers.get("location")
+                    if location:
+                        if redirects_followed >= MAX_REDIRECTS:
+                            logger.error(
+                                "Too many redirects fetching %s", url
+                            )
+                            raise FetchError(
+                                f"Too many redirects (max {MAX_REDIRECTS})"
+                            )
 
-    except httpx.TimeoutException as e:
+                        next_url = _redirect_target(current_url, location)
+                        logger.info(
+                            "Redirect %d from %s to %s",
+                            redirects_followed + 1,
+                            current_url,
+                            next_url,
+                        )
+                        # Re-validate scheme, allow/block lists, and SSRF
+                        # so a redirect cannot bypass the original checks.
+                        next_url = validate_url(next_url)
+                        await check_ssrf(next_url)
+                        current_url = next_url
+                        redirects_followed += 1
+                        continue
+
+                # Check for HTTP errors
+                if response.status_code >= 400:
+                    logger.error(
+                        "HTTP error %d fetching %s",
+                        response.status_code,
+                        current_url,
+                    )
+                    raise FetchError(
+                        f"HTTP error {response.status_code}: "
+                        f"{_response_reason(response)}"
+                    )
+
+                # Get content
+                content = response.text
+                logger.info(
+                    "Successfully fetched %s (%d bytes)",
+                    current_url,
+                    len(content),
+                )
+                return content
+
+    except URLFetchError:
+        raise
+    except CurlTimeout as e:
         logger.error("Timeout fetching %s: %s", url, e)
         raise FetchError(f"Request timed out after {URL_FETCH_TIMEOUT}s") from e
-    except httpx.RequestError as e:
+    except RequestException as e:
         logger.error("Request error fetching %s: %s", url, e)
         raise FetchError(f"Failed to fetch URL: {e}") from e

@@ -42,6 +42,7 @@ FROM docker.io/python:3.12-slim AS runtime
 # SERVER_PORT          - Server listen port (default: 8000)
 # URL_FETCH_TIMEOUT    - Timeout for URL fetching in seconds (default: 30)
 # URL_FETCH_USER_AGENT - User-Agent header for URL requests (default: ReaderLM/1.0)
+# URL_FETCH_IMPERSONATE - curl_cffi browser TLS impersonation target (default: chrome)
 # BLOCK_PRIVATE_IPS    - Enable SSRF protection (default: true)
 # ALLOWED_DOMAINS      - Comma-separated domain allowlist (default: empty=all)
 # BLOCKED_DOMAINS      - Comma-separated domain blocklist (default: empty=none)
@@ -82,6 +83,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 ENV SERVER_PORT="8000" \
     URL_FETCH_TIMEOUT="30" \
     URL_FETCH_USER_AGENT="ReaderLM/1.0" \
+    URL_FETCH_IMPERSONATE="chrome" \
     BLOCK_PRIVATE_IPS="true" \
     ALLOWED_DOMAINS="" \
     BLOCKED_DOMAINS=""

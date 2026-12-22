@@ -12,8 +12,11 @@ litserve>=0.2.16
 # HTTP client (for client.py)
 requests>=2.32.5
 
-# Async HTTP client (for URL fetching)
+# HTTP client used by the server for internal requests
 httpx>=0.28.0
+
+# Browser-impersonating HTTP client (for URL fetching)
+curl_cffi>=0.7.0
 
 # Terminal formatting
 rich>=14.3.0
