@@ -16,7 +16,7 @@ No GPU or ML model required. Sub-second response times for most pages.
 
 - `server.py`: LitServe web server with GET and POST endpoints.
 - `html_extractor.py`: Multi-tier HTML to Markdown extraction pipeline.
-- `url_fetcher.py`: URL fetching module with SSRF protection.
+- `url_fetcher.py`: URL fetching module with SSRF protection and curl_cffi browser TLS impersonation.
 - `client.py`: Client for testing the service.
 - `requirements.txt`: Python dependencies.
 - `.env.template`: Template for environment variable configuration.
@@ -80,6 +80,7 @@ Copy `.env.template` to `.env` and modify as needed.
 |----------|---------|-------------|
 | `URL_FETCH_TIMEOUT` | `30` | Timeout for fetching external URLs (seconds) |
 | `URL_FETCH_USER_AGENT` | `ReaderLM/1.0` | User-Agent header for URL requests |
+| `URL_FETCH_IMPERSONATE` | `chrome` | curl_cffi browser TLS impersonation target |
 | `BLOCK_PRIVATE_IPS` | `true` | Enable SSRF protection (block private IPs) |
 | `ALLOWED_DOMAINS` | `` (empty=all) | Comma-separated domain allowlist |
 | `BLOCKED_DOMAINS` | `` (empty=none) | Comma-separated domain blocklist |
